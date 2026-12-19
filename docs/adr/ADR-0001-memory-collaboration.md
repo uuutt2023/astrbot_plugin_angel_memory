@@ -353,6 +353,14 @@ await collect_emotion_context(event=...) -> EmotionContext
 四个插件各新增 `collab` 配置节，默认 `enabled: true`；四个全开即“协作模式”。
 最小配置示例见 `docs/adr/examples/collaboration-minimal.json`。
 
+> **schema 写法说明**：这四个仓库的 `_conf_schema.json` 对 object 型配置段一律用
+> `items` 直接当“键 → 子 schema”映射（见各仓既有的 `retrieval` / `note_assistant` /
+> `stage_names` 段），**不是** JSON Schema 的 `items.properties`。AstrBot 的
+> `_config_schema_to_default_config` 按 `_parse_schema(v["items"], ...)` 解析，
+> 用 JSON Schema 写法会导致生成默认配置时直接抛异常。因此落地时按各仓原生风格，
+> 键名、默认值与语义与本表一致。示例 JSON 给的是**运行时配置形态**（`collab` 下
+> 直接是各开关），与面板里填写的形态一致。
+
 | 插件 | 新增配置键 | 默认 | 含义 |
 |---|---|---|---|
 | LivingMemory | `collab.enabled` | `true` | 是否注册 `MemoryService` 并作为唯一记忆注入者 |
@@ -401,3 +409,45 @@ await collect_emotion_context(event=...) -> EmotionContext
   合并需要一层实体映射，当前用适配器对齐，暂不强行统一。
 - EmotionAI Pro 的 `InteractionRecord` 与记忆层的原子事实存在语义重叠，
   暂保留为“关系统计底座”，后续可考虑只保留聚合量。
+
+---
+
+## 11. 实施过程中发现并修复的契约缺陷
+
+两个缺陷都是在跨插件装配阶段被验证脚本抓出来的，记录在此以免后续重犯。
+
+### 11.1 `get_collab()` 的跨副本收敛失效（已修复）
+
+契约以**同一份源码**分发到四个插件，各自 `import` 后得到四个**不同的**
+`MemoryCollab` 类对象。原实现用 `isinstance(existing, MemoryCollab)` 判断
+`sys.modules` 里已有的实例是否属于“本副本”，四个副本的类天然不同，该判断必然为假，
+于是每个副本都新建一个实例并**顶掉**前一个：
+
+- LivingMemory 先登记了记忆服务，EmotionAI Pro 随后调用 `get_collab()` → 新实例顶掉旧实例 →
+  记忆服务凭空消失；
+- 反向同理，情感提供者会被后调用的插件顶掉。
+
+**修复**：改为按接口（鸭子类型）判定——只要 `sys.modules` 里已有的实例实现了
+`get_memory_service` / `register_memory_service` / `status` 三个方法，就直接复用。
+四个副本由此收敛到同一实例，跨副本的服务可见性得到验证。
+
+### 11.2 `collab_enabled(config, key)` 忽略 `key`（已修复）
+
+原实现无论传什么 `key` 都只读 `collab.enabled`，调用方想读 `collab.decision_context`
+这类别的协作开关时只能绕过契约自己读配置——契约给出的统一入口形同虚设。
+
+**修复**：改为按点号路径逐段下钻（`collab.enabled` / `collab.decision_context` 均可读），
+取不到时返回 `default`；默认行为（读 `collab.enabled`）不变。
+
+---
+
+## 12. 交付物清单
+
+| 交付物 | 位置 |
+|---|---|
+| ADR 正文 | `docs/adr/ADR-0001-memory-collaboration.md`（四仓各一份，逐字节一致） |
+| 验证报告 | `docs/adr/ADR-0001-verification.md` |
+| 协作模式最小配置示例 | `docs/adr/examples/collaboration-minimal.json` |
+| 跨插件契约 | `collab/memory_collab.py`（四仓各一份，逐字节一致） |
+| 验证脚本 | `verification/check_contract.py` 等 5 个检查脚本 |
+| 工作分支 | 四仓的 `feat/collab-phase1-analysis` 分支 |

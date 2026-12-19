@@ -1,0 +1,42 @@
+{
+  "_comment": [
+    "四插件记忆/情感协作模式 —— 最小配置示例（ADR-0001）",
+    "用法：把每个插件对应的片段合并进该插件在 AstrBot 管理面板里的配置。",
+    "四个插件的 collab.enabled 全为 true 即为『协作模式』。",
+    "关掉任意一个插件，其余三个仍可正常工作（软依赖）：",
+    "  - 关闭 LivingMemory  -> AngelMemory 退回自有记忆库并成为唯一记忆注入者",
+    "  - 关闭 AngelMemory   -> 笔记功能不可用，记忆与情感链路不受影响",
+    "  - 关闭 EmotionAI Pro-> 无情感上下文，记忆层按默认策略召回",
+    "  - 关闭 AngelHeart   -> 无决策调度，记忆与情感链路不受影响"
+  ],
+
+  "astrbot_plugin_livingmemory": {
+    "collab": {
+      "enabled": true,
+      "respect_emotion_policy": false
+    }
+  },
+
+  "astrbot_plugin_angel_memory": {
+    "collab": {
+      "enabled": true,
+      "delegate_write": true,
+      "delegate_recall": true,
+      "skip_memory_injection": true
+    }
+  },
+
+  "astrbot_plugin_emotionai_pro": {
+    "collab": {
+      "enabled": true,
+      "publish_context": true
+    }
+  },
+
+  "astrbot_plugin_angel_heart": {
+    "collab": {
+      "enabled": true,
+      "decision_context": true
+    }
+  }
+}

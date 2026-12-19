@@ -482,19 +482,29 @@ def get_collab() -> MemoryCollab:
 
 
 def collab_enabled(config: Any, key: str = "collab.enabled", default: bool = True) -> bool:
-    """读配置里的协作开关，兼容 dict 与对象两种形态。"""
+    """读配置里的协作开关，兼容 dict 与对象两种形态。
+
+    key 支持点号路径，例如 "collab.enabled" / "collab.decision_context"。
+    之前这个参数被忽略、永远只读 collab.enabled，导致调用方想读别的协作
+    开关时只能绕过契约自己读配置。现在按路径逐段下钻，取不到时返回 default。
+    """
     if config is None:
         return default
+    parts = [x for x in str(key or "").split(".") if x]
+    if not parts:
+        return default
     try:
-        if isinstance(config, dict):
-            collab_cfg = config.get("collab")
-        else:
-            collab_cfg = getattr(config, "collab", None)
-        if collab_cfg is None:
-            return default
-        if isinstance(collab_cfg, dict):
-            return bool(collab_cfg.get("enabled", default))
-        return bool(getattr(collab_cfg, "enabled", default))
+        node = config
+        for part in parts:
+            if isinstance(node, dict):
+                if part not in node:
+                    return default
+                node = node[part]
+            else:
+                node = getattr(node, part, None)
+                if node is None:
+                    return default
+        return bool(node)
     except Exception:
         return default
 

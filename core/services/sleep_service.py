@@ -10,8 +10,17 @@ from ...llm_memory.service.memory_retirement_reviewer import (
     MemoryRetirementReviewer,
     RetirementReviewError,
 )
+from ..collab.bridge import delegated_consolidate
 from .sleep_batching import plan_review_batches
 from .sleep_maintenance_service import SleepMaintenanceService
+
+
+def _stat(stats: dict[str, int], *names: str) -> int:
+    """按候选键名取统计值，取不到返回 0。"""
+    for name in names:
+        if name in stats:
+            return int(stats.get(name, 0) or 0)
+    return 0
 
 
 class DeepMindSleepService:
@@ -179,11 +188,20 @@ class DeepMindSleepService:
             "elapsed_ms": int((time.time() - start_time) * 1000),
             "error": error or str(rec.get("error", "") or ""),
             "warning": warning,
+            # 整理是否委托给了权威记忆层，WebUI 与日志据此对账
+            "delegated": bool(rec.get("delegated", False)),
+            "consolidate_stats": dict(rec.get("consolidate_stats") or {}),
         }
 
     async def _recycle_memories(self) -> dict[str, Any]:
         """衰减 -> 取候选 -> 按批审查 -> 应用裁决。单批失败只跳过该批，其余批照常落地。"""
         deepmind = self.deepmind
+
+        # 有权威记忆层时，「衰减 + 整理」交给它做；不可用或失败都继续走本地路径
+        delegated = await self._run_delegated_consolidate()
+        if delegated is not None:
+            return delegated
+
         await deepmind.memory_system.decay_tier0_memories()
 
         candidates = await deepmind.memory_system.list_retirement_candidates()
@@ -280,6 +298,46 @@ class DeepMindSleepService:
             "system_prompt": system_prompt,
             "response": "\n\n".join(responses),
             "error": "; ".join(errors),
+            "delegated": False,
+            "consolidate_stats": {},
+        }
+
+    async def _run_delegated_consolidate(self) -> dict[str, Any] | None:
+        """把「衰减 + 整理」委托给权威记忆层。
+
+        服务不可用、协作关闭或调用失败时返回 None，表示继续走本地 TMD 路径，
+        此时行为与协作改造前完全一致。
+        """
+        deepmind = self.deepmind
+        start_time = time.time()
+        stats = await delegated_consolidate()
+        if stats is None:
+            return None
+
+        cost_ms = int((time.time() - start_time) * 1000)
+        candidates = _stat(stats, "candidates", "total")
+        deleted = _stat(stats, "deleted", "retired", "removed")
+        promoted = _stat(stats, "promoted", "pinned", "kept")
+        undecided = _stat(stats, "undecided")
+        deepmind.logger.info(
+            f"[睡眠] 整理完成 委托权威记忆层 候选={candidates} 删除={deleted} "
+            f"永久={promoted} 悬而不决={undecided} 耗时毫秒={cost_ms}"
+        )
+        return {
+            "candidates": candidates,
+            "deleted": deleted,
+            "promoted": promoted,
+            "undecided": undecided,
+            "skipped": False,
+            "failed_batches": _stat(stats, "failed_batches", "failed"),
+            "batches": _stat(stats, "batches"),
+            "cost_ms": cost_ms,
+            "prompt": "",
+            "system_prompt": "",
+            "response": "",
+            "error": "",
+            "delegated": True,
+            "consolidate_stats": stats,
         }
 
     @staticmethod
@@ -319,6 +377,8 @@ class DeepMindSleepService:
             "system_prompt": "",
             "response": "",
             "error": "",
+            "delegated": False,
+            "consolidate_stats": {},
         }
 
     async def _record_sleep_trace(
@@ -347,6 +407,7 @@ class DeepMindSleepService:
                         "promoted": int(recycle_result.get("promoted", 0) or 0),
                         "undecided": int(recycle_result.get("undecided", 0) or 0),
                         "review_skipped": bool(recycle_result.get("skipped", False)),
+                        "delegated": bool(recycle_result.get("delegated", False)),
                         "batches": int(recycle_result.get("batches", 0) or 0),
                         "failed_batches": int(recycle_result.get("failed_batches", 0) or 0),
                         "review_cost_ms": int(recycle_result.get("cost_ms", 0) or 0),

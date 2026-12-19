@@ -1,7 +1,9 @@
 from typing import Any
 
+from astrbot.api import logger as astrbot_logger
 from astrbot.api.provider import ProviderRequest
 
+from ..collab.bridge import resolve_memory_paragraph_permission
 from ..session_memory import is_source_alive
 
 
@@ -74,6 +76,16 @@ class DeepMindInjectionService:
     @classmethod
     def _render_block(cls, parts: list) -> str:
         return cls.REMINDER_OPEN + "\n" + "\n\n".join(parts) + "\n</system_reminder>"
+
+    def _memory_paragraph_permission(self, request: ProviderRequest) -> tuple[bool, str]:
+        """本轮能不能注入记忆段落。返回 (允许, 原因)。
+
+        本请求已经挂过提醒块时按原样放行：重复调用不会重复挂块，
+        也不该再去抢注入权，否则会被误判成「别人已经注入过」。
+        """
+        if self._already_injected(request):
+            return True, ""
+        return resolve_memory_paragraph_permission(request)
 
     def _attach_current_block(self, request: ProviderRequest, parts: list) -> bool:
         """本轮注入内容合成一条消息，追加到上下文末尾，位置在本轮用户发言之前。"""
@@ -249,8 +261,16 @@ class DeepMindInjectionService:
             short_id_registry=None,
         )
         if memory_context:
-            body_parts.append(f"<memories>\n{memory_context}\n</memories>")
-            attached.extend(current_memories)
+            # 记忆段落每轮只允许一个插件注入：有权威记忆源时归它注入，
+            # 否则靠请求级 claim 兜底，防止多插件重复注入同一段记忆。
+            # 笔记段落与状态条不属于记忆段落，不受这条规则影响。
+            allowed, skip_reason = self._memory_paragraph_permission(request)
+            if allowed:
+                body_parts.append(f"<memories>\n{memory_context}\n</memories>")
+                attached.extend(current_memories)
+            else:
+                logger = getattr(deepmind, "logger", None) or astrbot_logger
+                logger.info(f"[协作] 记忆段落本轮不注入：{skip_reason}")
 
         if user_profile_context:
             body_parts.append(f"<user_profiles>\n{user_profile_context}\n</user_profiles>")

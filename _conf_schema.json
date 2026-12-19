@@ -165,5 +165,36 @@
         "hint": "回答时最多挑几篇最相关的笔记交给模型参考。带太多会多耗额度，推荐 3 到 5 篇。"
       }
     }
+  },
+  "collab": {
+    "type": "object",
+    "description": "[四插件协作] 与权威记忆层（LivingMemory）协作",
+    "hint": "开启后 angel_remember / angel_recall 的长期记忆读写委托给权威记忆层（LivingMemory）；有权威源时不再重复注入记忆段落。笔记系统不受影响。",
+    "items": {
+      "enabled": {
+        "type": "bool",
+        "description": "启用协作模式",
+        "default": true,
+        "hint": "关掉后天使记忆完全按原来的方式自己读写记忆，不与其它插件协作。"
+      },
+      "delegate_write": {
+        "type": "bool",
+        "description": "angel_remember 是否写入权威记忆层",
+        "default": true,
+        "hint": "开启后新增记忆交给权威记忆层落库；没接上权威记忆层时自动退回本地记忆库。"
+      },
+      "delegate_recall": {
+        "type": "bool",
+        "description": "angel_recall 是否检索权威记忆层",
+        "default": true,
+        "hint": "开启后检索走权威记忆层；没接上权威记忆层时自动退回本地检索。"
+      },
+      "skip_memory_injection": {
+        "type": "bool",
+        "description": "有权威源时是否跳过自己的记忆段落",
+        "default": true,
+        "hint": "开启后同一轮对话里只由权威记忆层注入记忆段落，避免同一件事被重复念一遍。笔记与状态条照常注入。"
+      }
+    }
   }
 }

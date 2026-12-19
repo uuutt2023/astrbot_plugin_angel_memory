@@ -4,6 +4,8 @@ from typing import Any
 from astrbot.api import FunctionTool, logger
 from astrbot.api.event import AstrMessageEvent
 
+from ..core.collab.bridge import delegated_remember, should_delegate_write
+
 
 @dataclass
 class CoreMemoryRememberTool(FunctionTool):
@@ -161,6 +163,29 @@ class CoreMemoryRememberTool(FunctionTool):
         # --- 源记忆 ID 直接就是库内整数 id ---
         resolved_source_ids: list[str] = [str(item).strip() for item in source_memory_ids if str(item).strip()]
 
+        # --- 委托写入 ---
+        # 有权威记忆层时，新增记忆交给它落库；不可用或失败都退回本地写入路径。
+        # update / merge 的源记忆在本插件库里，权威记忆层不接管更新与合并。
+        if action == "create" and should_delegate_write():
+            delegated_id = await delegated_remember(
+                event,
+                content=judgment,
+                memory_type=memory_type,
+                reasoning=reasoning,
+                tags=tags,
+                memory_scope=memory_scope,
+            )
+            if delegated_id:
+                self.logger.info(
+                    f"{self.name}: create 成功 id={delegated_id} judgment=「{judgment[:30]}」（写入共享记忆层）"
+                )
+                return f"已记住：「{judgment}」（ID: {delegated_id}，写入共享记忆层）"
+            self.logger.warning(f"{self.name}: 共享记忆层写入失败，降级为本地记忆库写入")
+        elif action in ("update", "merge") and should_delegate_write():
+            self.logger.info(
+                f"{self.name}: {action} 仍写本地记忆库（源记忆在本插件库内，共享记忆层只接管新增）"
+            )
+
         # --- 执行动作 ---
         try:
             if action == "create":
@@ -174,7 +199,7 @@ class CoreMemoryRememberTool(FunctionTool):
                     memory_scope=memory_scope,
                 )
                 self.logger.info(f"{self.name}: create 成功 id={memory_id} judgment=「{judgment[:30]}」")
-                return f"已记住：「{judgment}」（ID: {memory_id}）"
+                return f"已记住：「{judgment}」（ID: {memory_id}，写入本地记忆库）"
 
             elif action in ("update", "merge"):
                 # 构建 memory_actions 格式，复用 feedback 管线

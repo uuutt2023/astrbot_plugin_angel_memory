@@ -9,8 +9,23 @@ from dataclasses import dataclass, field
 from astrbot.api import FunctionTool, logger
 from astrbot.api.event import AstrMessageEvent
 
+from ..core.collab.bridge import delegated_recall, should_delegate_recall
 from ..core.utils.memory_formatter import MemoryFormatter
 from ..llm_memory.models.data_models import BaseMemory
+
+
+class _FragmentView:
+    """把权威记忆层返回的 MemoryFragment 适配成 MemoryFormatter 认识的记忆条目。"""
+
+    __slots__ = ("id", "judgment", "reasoning", "memory_type", "created_at")
+
+    def __init__(self, fragment):
+        metadata = getattr(fragment, "metadata", None) or {}
+        self.id = str(getattr(fragment, "id", "") or "")
+        self.judgment = str(getattr(fragment, "content", "") or "")
+        self.reasoning = str(metadata.get("reasoning") or "")
+        self.memory_type = str(metadata.get("memory_type") or "knowledge")
+        self.created_at = 0.0
 
 
 @dataclass
@@ -66,26 +81,46 @@ class CoreMemoryRecallTool(FunctionTool):
 
         # === 记忆检索 ===
         try:
-            all_memories: list[BaseMemory] = await memory_runtime.comprehensive_recall(
-                query=query,
-                limit=50,
-                event=event,
-                memory_scope=memory_scope,
-            )
-            all_active = list(all_memories)
+            # 权威记忆层是检索权威源：接上时它的结果直接替换本地检索结果，
+            # 委托失败才退回本地检索。
+            fragments = None
+            if should_delegate_recall():
+                fragments = await delegated_recall(
+                    event,
+                    query=query,
+                    limit=50,
+                    memory_scope=memory_scope,
+                )
 
-            if all_active:
-                # 与笔记段对齐：给每条记忆分配全局短 ID，便于后续引用
-                short_id_registry = plugin_context.get_component("memory_sql_manager")
-                if short_id_registry is not None:
-                    for mem in all_active:
-                        mem_id = str(getattr(mem, "id", "") or "").strip()
-                        if mem_id:
-                            short_id_registry.register_short_id(mem_id)
-                memory_text = MemoryFormatter.format_session_memories(all_active, short_id_registry=short_id_registry)
-                parts.append(f"[记忆检索结果 ({len(all_active)}条)]\n{memory_text}")
+            if fragments is not None:
+                memory_text = self._format_fragments(fragments) if fragments else ""
+                if memory_text:
+                    parts.append(f"[记忆检索结果 ({len(fragments)}条)]\n{memory_text}")
+                else:
+                    parts.append("[记忆检索结果]\n无相关记忆。")
             else:
-                parts.append("[记忆检索结果]\n无相关记忆。")
+                all_memories: list[BaseMemory] = await memory_runtime.comprehensive_recall(
+                    query=query,
+                    limit=50,
+                    event=event,
+                    memory_scope=memory_scope,
+                )
+                all_active = list(all_memories)
+
+                if all_active:
+                    # 与笔记段对齐：给每条记忆分配全局短 ID，便于后续引用
+                    short_id_registry = plugin_context.get_component("memory_sql_manager")
+                    if short_id_registry is not None:
+                        for mem in all_active:
+                            mem_id = str(getattr(mem, "id", "") or "").strip()
+                            if mem_id:
+                                short_id_registry.register_short_id(mem_id)
+                    memory_text = MemoryFormatter.format_session_memories(
+                        all_active, short_id_registry=short_id_registry
+                    )
+                    parts.append(f"[记忆检索结果 ({len(all_active)}条)]\n{memory_text}")
+                else:
+                    parts.append("[记忆检索结果]\n无相关记忆。")
         except Exception as e:
             self.logger.error(f"{self.name}: 记忆检索失败: {e}", exc_info=True)
             parts.append(f"[记忆检索结果]\n检索失败：{e}")
@@ -129,6 +164,13 @@ class CoreMemoryRecallTool(FunctionTool):
             parts.append(f"[笔记检索结果]\n检索失败：{e}")
 
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _format_fragments(fragments: list) -> str:
+        """把权威记忆层返回的片段排成与本地记忆一致的文本。"""
+        views = [_FragmentView(fragment) for fragment in fragments or []]
+        views = [view for view in views if view.judgment]
+        return MemoryFormatter.format_session_memories(views, short_id_registry=None)
 
     @staticmethod
     def _group_id(event: AstrMessageEvent) -> str:

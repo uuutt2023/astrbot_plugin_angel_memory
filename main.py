@@ -17,6 +17,8 @@ from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, register
 from astrbot.core.star.star_tools import StarTools
 
+from .collab.memory_collab import get_collab
+from .core.collab import bridge
 from .core.plugin_context import PluginContextFactory
 
 # 导入核心模块
@@ -69,6 +71,14 @@ class AngelMemoryPlugin(Star):
         # 2. 创建统一的PluginContext，包含所有必要资源
         self.plugin_context = PluginContextFactory.create_from_initialization(context, config or {}, data_dir)
 
+        # 2.1 协作桥接层从这里读配置，WebUI 保存后即时生效
+        bridge.attach_plugin_context(self.plugin_context)
+        collab_status = get_collab().status()
+        self.logger.info(
+            f"[协作] 契约版本={collab_status.get('contract_version')} "
+            f"权威记忆源={'已注册' if collab_status.get('memory_service') else '未注册'}"
+        )
+
         # 2. 核心实例占位符（将在后台初始化完成后通过ComponentFactory创建）
         self.deepmind = None
         self.memory_runtime = None
@@ -76,6 +86,8 @@ class AngelMemoryPlugin(Star):
         self.note_index = None
         # 会话ID日志提示：插件启动后每个会话只提示一次（群聊/私聊统一）
         self._conversation_id_logged_once: set[str] = set()
+        # 协作模式上次记录的状态，只在切换时记一条 INFO
+        self._collab_mode: str = ""
         self._background_tasks: set[asyncio.Task] = set()
         self._is_terminating: bool = False
 
@@ -232,6 +244,9 @@ class AngelMemoryPlugin(Star):
             self.update_components()
             self.logger.debug("组件引用已更新")
 
+            # 协作模式切换时记一条 INFO（每轮都记会刷屏）
+            self._log_collab_mode()
+
             # 使用共享的PluginContext处理请求
             result = await self.plugin_manager.handle_llm_request(event, request, self.plugin_context)
             self.logger.debug(f"handle_llm_request 返回结果: {result}")
@@ -249,6 +264,17 @@ class AngelMemoryPlugin(Star):
 
         except (AttributeError, ValueError, RuntimeError) as e:
             self.logger.error(f"LLM请求处理异常: {e}", exc_info=True)
+
+    def _log_collab_mode(self) -> None:
+        """协作模式只在切换时记一条 INFO，避免每轮刷屏。"""
+        mode = "delegated" if bridge.should_skip_memory_injection() else "local"
+        if mode == self._collab_mode:
+            return
+        self._collab_mode = mode
+        if mode == "delegated":
+            self.logger.info("[协作] 已接上权威记忆层：记忆段落由权威层注入，本插件只保留笔记与状态条")
+        else:
+            self.logger.info("[协作] 未接上权威记忆层：记忆段落仍由本插件注入")
 
     async def _log_event_persona(self, event: AstrMessageEvent) -> None:
         """每条消息记录一次当前事件的人格名，便于排障。"""

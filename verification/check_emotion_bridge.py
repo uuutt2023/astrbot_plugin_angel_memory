@@ -74,7 +74,8 @@ def main():
     res = subprocess.run(
         ['grep', '-rn', 'memory_service.write\\|register_memory_service\\|MemoryService',
          _repo_roots()['emotionai_pro'], '--include=*.py',
-         '--exclude-dir=tests', '--exclude-dir=collab'],
+         '--exclude-dir=tests', '--exclude-dir=collab',
+         '--exclude-dir=verification'],
         capture_output=True, text=True)
     if res.stdout.strip():
         print('  [禁写检查] EmotionAI Pro 命中：')

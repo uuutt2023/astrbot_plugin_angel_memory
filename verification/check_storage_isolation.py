@@ -31,7 +31,8 @@ def main():
                         continue
                     p = os.path.join(dirpath, fn)
                     rel = os.path.relpath(p, root)
-                    if rel.startswith('docs/') or rel.startswith('tests/'):
+                    if (rel.startswith('docs/') or rel.startswith('tests/')
+                            or rel.startswith('verification/')):
                         continue
                     try:
                         lines = open(p, encoding='utf-8').read().splitlines()

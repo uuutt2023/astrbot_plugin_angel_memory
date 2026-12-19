@@ -458,7 +458,15 @@ def get_collab() -> MemoryCollab:
     """
     try:
         existing = sys.modules.get(REGISTRY_MODULE_KEY)
-        if isinstance(existing, MemoryCollab):
+        # 注意：四个插件各持有一份本文件的副本，各自的 MemoryCollab 是
+        # **不同的类对象**，所以这里必须用鸭子类型判定，不能用 isinstance——
+        # 否则每个副本都会判定“不是自己的类”，从而各建一个实例，永远不收敛。
+        if (
+            existing is not None
+            and hasattr(existing, "get_memory_service")
+            and hasattr(existing, "register_memory_service")
+            and hasattr(existing, "status")
+        ):
             return existing
         collab = MemoryCollab()
         sys.modules[REGISTRY_MODULE_KEY] = collab
